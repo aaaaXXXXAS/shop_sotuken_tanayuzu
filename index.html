@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>実験用ショップ</title>
+  <style>
+    body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:24px}
+    .top{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:16px}
+    .card{border:1px solid #ddd;border-radius:12px;padding:12px}
+    .card img{width:100%;height:160px;object-fit:cover;border-radius:10px;background:#f3f3f3}
+    .name{font-weight:700;margin-top:8px}
+    .price{margin-top:4px}
+    .btnrow{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+    button{padding:10px 12px;border-radius:10px;border:1px solid #ccc;background:#fff;cursor:pointer}
+    button.primary{border-color:#000}
+    .cart{margin-top:20px;border-top:1px solid #eee;padding-top:16px}
+    .muted{color:#666;font-size:13px}
+    input{padding:10px;border-radius:10px;border:1px solid #ccc}
+  </style>
+</head>
+<body>
+  <h1>実験用ショップ</h1>
+
+  <div class="top">
+    <label>参加者ID：
+      <input id="pid" placeholder="A01" />
+    </label>
+    <span class="muted">先に入力</span>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <div class="cart">
+    <h2>カート</h2>
+    <div id="cartItems" class="muted">空です</div>
+    <p>合計点数：<span id="totalQty">0</span></p>
+    <p>合計金額：<span id="totalAmount">0</span>円</p>
+    <button class="primary" id="checkoutBtn">購入を確定</button>
+    <p class="muted">※ 実際の決済は行いません（実験用）</p>
+  </div>
+
+<script>
+  // ★ここに Step3 の Apps Script URL を貼る
+  const GAS_ENDPOINT = "https://script.google.com/macros/s/AKfycbxwxifCtcbzvRRGtH0qOpLnuDB6xcnYdo4DoiiR5qhWuISacYzqX0B_Gjg5rlzmyPo/exec";
+
+  // 商品データ（画像URLは差し替え）
+  const products = [
+    { id:"p01", name:"商品A", price:1980, img:"https://picsum.photos/seed/a/600/400" },
+    { id:"p02", name:"商品B", price:2480, img:"https://picsum.photos/seed/b/600/400" },
+    { id:"p03", name:"商品C", price:1280, img:"https://picsum.photos/seed/c/600/400" }
+  ];
+
+  const session_id = crypto.randomUUID();
+  const cart = new Map(); // product_id -> qty
+
+  const pidInput = document.getElementById("pid");
+
+  function getPid(){ return pidInput.value.trim(); }
+
+  async function logEvent(payload){
+    const body = {
+      participant_id: getPid(),
+      session_id,
+      ua: navigator.userAgent,
+      ...payload
+    };
+
+    // Apps Script WebアプリはCORSで詰まりやすいので、
+    // 返事を読まない送信（opaque）に寄せる。
+    // no-cors はレスポンスが読めない代わりに送れるケースがある。:contentReference[oaicite:3]{index=3}
+    try{
+      await fetch(GAS_ENDPOINT, {
+        method:"POST",
+        mode:"no-cors",
+        headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify(body)
+      });
+    }catch(e){
+      console.error(e);
+    }
+  }
+
+  function renderProducts(){
+    const grid = document.getElementById("grid");
+    grid.innerHTML = "";
+    for(const p of products){
+      const el = document.createElement("div");
+      el.className = "card";
+      el.innerHTML = `
+        <img src="${p.img}" alt="${p.name}">
+        <div class="name">${p.name}</div>
+        <div class="price">${p.price.toLocaleString()}円</div>
+        <div class="btnrow">
+          <button data-action="click">商品をクリック</button>
+          <button class="primary" data-action="add">購入（カートに追加）</button>
+        </div>
+      `;
+
+      const clickHandler = () => logEvent({ event:"product_click", product_id:p.id, price:p.price });
+
+      el.querySelector("img").addEventListener("click", clickHandler);
+      el.querySelector('[data-action="click"]').addEventListener("click", clickHandler);
+
+      el.querySelector('[data-action="add"]').addEventListener("click", () => {
+        cart.set(p.id, (cart.get(p.id) || 0) + 1);
+        logEvent({ event:"add", product_id:p.id, qty:1, price:p.price, amount:p.price });
+        renderCart();
+      });
+
+      grid.appendChild(el);
+    }
+  }
+
+  function renderCart(){
+    const itemsDiv = document.getElementById("cartItems");
+    if(cart.size === 0){
+      itemsDiv.textContent = "空です";
+      document.getElementById("totalQty").textContent = "0";
+      document.getElementById("totalAmount").textContent = "0";
+      return;
+    }
+
+    let totalQty = 0, totalAmount = 0;
+    const lines = [];
+
+    for(const [product_id, qty] of cart.entries()){
+      const p = products.find(x => x.id === product_id);
+      const amount = p.price * qty;
+      totalQty += qty;
+      totalAmount += amount;
+
+      lines.push(`
+        <div style="margin:6px 0;">
+          ${p.name} × ${qty}（${amount.toLocaleString()}円）
+          <button data-remove="${product_id}" style="margin-left:8px;">1つ減らす</button>
+        </div>
+      `);
+    }
+
+    itemsDiv.innerHTML = lines.join("");
+    document.getElementById("totalQty").textContent = String(totalQty);
+    document.getElementById("totalAmount").textContent = String(totalAmount);
+
+    itemsDiv.querySelectorAll("button[data-remove]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-remove");
+        const p = products.find(x => x.id === id);
+        const prev = cart.get(id) || 0;
+        if(prev <= 1) cart.delete(id); else cart.set(id, prev - 1);
+        logEvent({ event:"remove", product_id:id, qty:1, price:p.price, amount:-p.price });
+        renderCart();
+      });
+    });
+  }
+
+  document.getElementById("checkoutBtn").addEventListener("click", () => {
+    if(!getPid()){
+      alert("参加者IDを先に入力してね");
+      return;
+    }
+    let totalQty = 0, totalAmount = 0;
+    for(const [product_id, qty] of cart.entries()){
+      const p = products.find(x => x.id === product_id);
+      totalQty += qty;
+      totalAmount += p.price * qty;
+    }
+    logEvent({ event:"checkout", qty: totalQty, amount: totalAmount });
+    alert("購入を確定しました（実験用）");
+    cart.clear();
+    renderCart();
+  });
+
+  // 初期ログ
+  logEvent({ event:"page_view" });
+  renderProducts();
+  renderCart();
+</script>
+</body>
+</html>
